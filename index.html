@@ -168,7 +168,7 @@ details.sec summary{font-weight:700;font-size:17px;padding:10px 0;cursor:pointer
   <!-- TRACK -->
   <section class="view" id="view-track">
     <div class="panel"><h2>Lacak Pesanan</h2>
-      <p class="hint">Masukkan nomor pesanan (contoh: LARAS-1) dan nomor HP yang dipakai saat checkout.</p>
+      <p class="hint">Masukkan nomor pesanan (contoh: LARAS-1) dan nomor HP yang dipakai saat checkout. Kalau pesananmu sudah dikirim, nomor resi, nama kurir, dan tombol <strong>Lacak Paket</strong> ke halaman pelacakan resmi kurir akan tampil di hasil pelacakan.</p>
       <div class="grid2">
         <div class="field"><label for="trackNo">Nomor Pesanan</label><input id="trackNo" placeholder="LARAS-1"></div>
         <div class="field"><label for="trackPhone">Nomor HP</label><input id="trackPhone" inputmode="tel" placeholder="08xxxxxxxxxx"></div>
@@ -616,7 +616,7 @@ function placeOrder(){
   save(LS.p,products);
   var id=orderSeq++; save(LS.seq,orderSeq);
   var b=currentBuyer();
-  var order={id:id,number:"LARAS-"+id,name:name,phone:phone,email:email,province:addr.province,city:addr.city,district:addr.district,address:addr.detail,postal:addr.postal,items:items,subtotal:q.subtotal,courier:opt.courier,courierLabel:opt.label,shippingCost:opt.cost,freeShipping:q.freeShipping,total:q.subtotal+opt.cost,paymentMethod:method,paymentStatus:method==="cod"?"bayar_di_tempat":"belum_bayar",status:"baru",proof:null,buyerId:b?b.id:null,createdAt:Date.now()};
+  var order={id:id,number:"LARAS-"+id,name:name,phone:phone,email:email,province:addr.province,city:addr.city,district:addr.district,address:addr.detail,postal:addr.postal,items:items,subtotal:q.subtotal,courier:opt.courier,courierLabel:opt.label,shippingCost:opt.cost,freeShipping:q.freeShipping,total:q.subtotal+opt.cost,paymentMethod:method,paymentStatus:method==="cod"?"bayar_di_tempat":"belum_bayar",status:"baru",resi:"",proof:null,buyerId:b?b.id:null,createdAt:Date.now()};
   orders.unshift(order); save(LS.o,orders);
   cart=[]; save(LS.cart,cart); updateCartBadge(); updateOrdersBadge();
   lastOrderId=id; renderPayment(order); showView("payment");
@@ -639,6 +639,42 @@ function copyOrderText(o){
   if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(t).then(function(){toast("Pesan pesanan disalin.");},function(){fallbackCopy(t);});}else fallbackCopy(t);
 }
 function fallbackCopy(t){var ta=document.createElement("textarea");ta.value=t;document.body.appendChild(ta);ta.select();try{document.execCommand("copy");toast("Pesan pesanan disalin.");}catch(e){toast("Gagal menyalin otomatis — salin manual dari ringkasan pesanan ya.");}document.body.removeChild(ta);}
+function copyTextGeneric(t,msg){if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(t).then(function(){toast(msg);},function(){fallbackCopyText(t,msg);});}else fallbackCopyText(t,msg);}
+function fallbackCopyText(t,msg){var ta=document.createElement("textarea");ta.value=t;document.body.appendChild(ta);ta.select();try{document.execCommand("copy");toast(msg);}catch(e){toast("Gagal menyalin otomatis — salin manual ya: "+t);}document.body.removeChild(ta);}
+/* ============ RESI & PELACAKAN KURIR ============ */
+function trackingUrl(o){
+  if(!o||!o.resi)return "";
+  var r=encodeURIComponent(o.resi);
+  if(o.courier==="jne")return "https://www.jne.co.id/id/tracking/trace?awb="+r;
+  if(o.courier==="jnt")return "https://www.jet.co.id/track?billcode="+r;
+  if(o.courier==="anteraja")return "https://anteraja.id/tracking?awb="+r;
+  if(o.courier==="sicepat")return "https://www.sicepat.com/checkAwb?awb="+r;
+  return "";
+}
+function openTracking(id){var o=orderById(id);if(!o||!o.resi){toast("Nomor resi belum tersedia.");return;}var u=trackingUrl(o);if(u)window.open(u,"_blank");else toast("Halaman pelacakan kurir ini belum tersedia.");}
+function copyResi(id){var o=orderById(id);if(!o||!o.resi)return;copyTextGeneric(o.resi,"Nomor resi disalin: "+o.resi);}
+function waNumber(p){var d=String(p||"").replace(/\D/g,"");if(d.indexOf("0")===0)d="62"+d.slice(1);else if(d.indexOf("8")===0)d="62"+d;return d;}
+function resiWaText(o){
+  var lines=["Halo "+o.name+", paket pesananmu di LARAS sudah dikirim! 📦","","Pesanan: "+o.number,"Kurir: "+(o.courierLabel||o.courier||"-"),"Nomor Resi: "+o.resi,"","Lacak paketmu di sini:",trackingUrl(o),"","Paketmu bisa transit dan dioper antar gudang/DC kurir dalam perjalanan — semua pergerakannya tercatat di halaman pelacakan kurir dengan nomor resi di atas.","Terima kasih sudah belanja di LARAS!"];
+  return lines.join("\n");
+}
+function sendResiWa(id){
+  var o=orderById(id);if(!o||!o.resi){toast("Isi nomor resi dulu ya.");return;}
+  var num=waNumber(o.phone);if(!num){toast("Nomor HP pembeli tidak tersedia.");return;}
+  var url="https://wa.me/"+num+"?text="+encodeURIComponent(resiWaText(o));
+  var w=window.open(url,"_blank");
+  if(!w){copyTextGeneric(resiWaText(o),"Popup ke-block — pesan resi sudah disalin, tempel manual ke WhatsApp pembeli.");}
+}
+function resiSectionHTML(o){
+  if(!o||!o.resi)return "";
+  if(o.status!=="dikirim"&&o.status!=="selesai")return "";
+  return '<div style="margin-top:12px;background:var(--surface-alt);border:1px solid var(--border);border-radius:14px;padding:14px">'
+  +'<div style="font-weight:700;font-size:16px">📦 '+(o.status==="selesai"?"Paketmu sudah dikirim &amp; selesai":"Paketmu sedang dalam perjalanan")+'</div>'
+  +'<p style="margin:8px 0 4px">Kurir: <strong>'+esc(o.courierLabel||o.courier||"-")+'</strong></p>'
+  +'<p style="margin:4px 0">Nomor Resi (AWB): <strong style="font-size:17px;letter-spacing:.4px">'+esc(o.resi)+'</strong></p>'
+  +'<p class="hint" style="margin:6px 0">Satu nomor resi ini berlaku dari awal sampai paket sampai — termasuk saat paket transit dan dioper antar gudang / DC kurir. Semua pergerakan tercatat di halaman pelacakan resmi kurir.</p>'
+  +'<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px"><button class="btn primary small" onclick="openTracking('+o.id+')">Lacak Paket</button><button class="btn ghost small" onclick="copyResi('+o.id+')">Salin Resi</button></div></div>';
+}
 
 /* ============ PAYMENT SECTION (dipakai konfirmasi, lacak, pesanan saya) ============ */
 function paymentSectionHTML(o,prefix){
@@ -679,7 +715,8 @@ function orderSummaryHTML(o){
   +'<div class="totalrow"><span>Subtotal</span><span>'+rp(o.subtotal)+'</span></div>'
   +'<div class="totalrow"><span>Ongkir ('+esc(o.courierLabel||"-")+')</span><span>'+(o.shippingCost===0?(o.freeShipping?"Gratis Ongkir":"Rp0"):rp(o.shippingCost))+'</span></div>'
   +'<div class="totalrow grand"><span>Total</span><span>'+rp(o.total)+'</span></div>'
-  +'<p class="hint">Tujuan: '+esc(o.address)+', Kec. '+esc(o.district)+', '+esc(o.city)+', '+esc(o.province)+(o.postal?" "+esc(o.postal):"")+' · Status: <strong>'+esc(STATUS_LABELS[o.status]||o.status)+'</strong> · Bayar: <strong>'+esc(PAY_STATUS[o.paymentStatus]||"")+'</strong></p>';
+  +'<p class="hint">Tujuan: '+esc(o.address)+', Kec. '+esc(o.district)+', '+esc(o.city)+', '+esc(o.province)+(o.postal?" "+esc(o.postal):"")+' · Status: <strong>'+esc(STATUS_LABELS[o.status]||o.status)+'</strong> · Bayar: <strong>'+esc(PAY_STATUS[o.paymentStatus]||"")+'</strong></p>'
+  +resiSectionHTML(o);
 }
 function renderPayment(o){
   document.getElementById("paymentBox").innerHTML='<div class="panel"><h2>✓ Pesanan Terkirim — '+esc(o.number)+'</h2>'
@@ -864,10 +901,10 @@ function openAdmin(){
   +pwField("adminPin","PIN Admin","Masukkan PIN")
   +'<div id="pinErr"></div><button class="btn primary" onclick="verifyPin()">Masuk Panel Admin</button></div>';
   showView("admin");
-  var inp=document.getElementById("adminPin"); if(inp)inp.addEventListener("keydown",function(e){if(e.key==="Enter")verifyPin();});
+  var inp=document.getElementById("adminPin"); if(inp){inp.setAttribute("inputmode","numeric");inp.setAttribute("autocomplete","one-time-code");inp.addEventListener("keydown",function(e){if(e.key==="Enter")verifyPin();});}
 }
 function verifyPin(){
-  var v=document.getElementById("adminPin").value;
+  var v=document.getElementById("adminPin").value.trim();
   if(v===ADMIN_PIN){adminAuthed=true;renderAdmin();toast("Selamat datang di Panel Admin.");}
   else document.getElementById("pinErr").innerHTML='<div class="err">PIN salah. Coba lagi.</div>';
 }
@@ -877,8 +914,14 @@ function renderAdmin(){
     var proof=o.proof?'<div><img class="thumb" src="'+esc(o.proof)+'" alt="Bukti bayar"> <span class="hint">Bukti bayar</span></div>':"";
     var verifyBtns=o.paymentStatus==="menunggu_verifikasi"?'<button class="btn small" onclick="verifyPayment('+o.id+',true)">Terima Bayar</button> <button class="btn ghost small" onclick="verifyPayment('+o.id+',false)">Tolak</button>':"";
     var statusOpts=["baru","diproses","dikirim","selesai","batal"].map(function(s){return '<option value="'+s+'"'+(o.status===s?" selected":"")+">"+STATUS_LABELS[s]+"</option>";}).join("");
-    return '<details class="sec"><summary>'+esc(o.number)+' — '+esc(o.name)+' · '+rp(o.total)+' · '+esc(STATUS_LABELS[o.status])+' · '+esc(PAY_STATUS[o.paymentStatus])+'</summary>'
-    +orderSummaryHTML(o)+proof+'<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px"><label style="margin:0">Status:</label><select style="width:auto" onchange="setOrderStatus('+o.id+',this.value)">'+statusOpts+"</select>"+verifyBtns+"</div></details>";
+    var resiBlock='<div style="margin-top:12px;border-top:1px dashed var(--border);padding-top:12px"><label for="resi-'+o.id+'">Nomor Resi (AWB) — wajib diisi saat status diubah ke Dikirim</label>'
+    +'<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><input id="resi-'+o.id+'" value="'+esc(o.resi||"")+'" placeholder="Contoh: 1234567890123" style="flex:1;min-width:180px;width:auto" autocomplete="off"><button class="btn small" onclick="saveResi('+o.id+')">Simpan Resi</button>'
+    +((o.resi&&(o.status==="dikirim"||o.status==="selesai"))?'<button class="btn ghost small" onclick="sendResiWa('+o.id+')">Kirim Resi via WhatsApp</button><button class="btn ghost small" onclick="openTracking('+o.id+')">Lacak Paket</button><button class="btn ghost small" onclick="copyResi('+o.id+')">Salin Resi</button>':"")
+    +'</div>'
+    +(o.resi?'<p class="hint" style="margin-top:6px">Resi tersimpan: <strong>'+esc(o.resi)+'</strong> · Kurir: <strong>'+esc(o.courierLabel||o.courier||"-")+'</strong> — resi ini tampil otomatis di Pesanan Saya &amp; Lacak Pesanan pembeli.</p>':'<p class="hint" style="margin-top:6px">Belum ada resi. Isi nomor resi dari kurir ('+esc(o.courierLabel||o.courier||"-")+') lalu simpan, atau langsung ubah status ke Dikirim — resi di kolom ini ikut tersimpan.</p>')
+    +"</div>";
+    return '<details class="sec"><summary>'+esc(o.number)+' — '+esc(o.name)+' · '+rp(o.total)+' · '+esc(STATUS_LABELS[o.status])+' · '+esc(PAY_STATUS[o.paymentStatus])+(o.resi?' · Resi: '+esc(o.resi):"")+'</summary>'
+    +orderSummaryHTML(o)+proof+resiBlock+'<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px"><label style="margin:0">Status:</label><select style="width:auto" onchange="setOrderStatus('+o.id+',this.value)">'+statusOpts+"</select>"+verifyBtns+'</div><p class="hint">Ubah ke <strong>Dikirim</strong> hanya setelah resi terisi — kalau kolom resi masih kosong, perubahan status akan ditolak.</p></details>';
   }).join(""):'<p class="hint">Belum ada pesanan masuk.</p>';
   var prodRows=products.map(function(p){
     return '<div class="cartitem"><img src="'+esc(imgUrl(p.colorPhotos[p.colors[0].name]||p.imageKey))+'" alt=""><div style="flex:1"><strong>'+esc(p.name)+'</strong><div class="hint">'+rp(p.price)+' · Stok total '+totalStock(p)+' · '+p.weightGrams+'g'+(p.isFlashSale?" · Flash Sale":"")+'</div></div><button class="btn ghost small" onclick="editProduct('+p.id+')">Edit</button><button class="btn ghost small" onclick="deleteProduct('+p.id+')">Hapus</button></div>';
@@ -903,7 +946,8 @@ function renderAdmin(){
   +'<details class="sec"><summary>Zona Reset</summary><p class="hint">Kembalikan semua data demo (produk, pesanan, akun, rating, pengaturan) ke awal. Berguna sebelum nunjukin ke orang lain.</p><button class="btn ghost" style="width:auto" onclick="resetAll()">Reset Semua Data Demo</button></details>'
   +"</div>";
 }
-function setOrderStatus(id,s){var o=orderById(id);if(o){o.status=s;save(LS.o,orders);toast("Status "+o.number+" → "+STATUS_LABELS[s]);renderAdmin();}}
+function saveResi(id){var o=orderById(id);if(!o)return;var inp=document.getElementById("resi-"+id);var v=inp?inp.value.trim():"";if(!v){toast("Nomor resi masih kosong — isi dulu dari label pengiriman kurir ya.");return;}o.resi=v;save(LS.o,orders);toast("Resi "+o.number+" tersimpan: "+v);renderAdmin();}
+function setOrderStatus(id,s){var o=orderById(id);if(!o)return;var inp=document.getElementById("resi-"+id);var resiVal=inp?inp.value.trim():"";if(s==="dikirim"&&!resiVal&&!o.resi){toast("Isi nomor resi dulu sebelum ubah status ke Dikirim ya.");renderAdmin();return;}if(resiVal)o.resi=resiVal;o.status=s;save(LS.o,orders);toast("Status "+o.number+" → "+STATUS_LABELS[s]+(s==="dikirim"&&o.resi?" · Resi: "+o.resi:""));renderAdmin();}
 function verifyPayment(id,ok){var o=orderById(id);if(!o)return;if(ok){o.paymentStatus="dibayar";}else{o.paymentStatus="belum_bayar";o.proof=null;}save(LS.o,orders);toast(ok?"Pembayaran "+o.number+" diterima.":"Bukti ditolak — status kembali Belum Bayar.");renderAdmin();}
 function saveShip(){shipCfg.originCity=document.getElementById("shipOrigin").value.trim()||shipCfg.originCity;shipCfg.freeThreshold=Math.max(0,Number(document.getElementById("shipFree").value)||0);COURIERS.forEach(function(c){ZONES.forEach(function(z){var v=Number(document.getElementById("rate-"+c[0]+"-"+z).value)||0;if(!shipCfg.rates[c[0]])shipCfg.rates[c[0]]={};shipCfg.rates[c[0]][z]=v;});});save(LS.s,shipCfg);toast("Pengaturan ongkir tersimpan.");}
 function savePay(){["transfer","dana","ovo","gopay","qris"].forEach(function(k){payCfg[k]=document.getElementById("pay-"+k).value.trim();});save(LS.pay,payCfg);toast("Pengaturan pembayaran tersimpan.");}
