@@ -138,6 +138,7 @@ details.sec summary{font-weight:700;font-size:17px;padding:10px 0;cursor:pointer
     <button data-view="store" class="active">Toko</button>
     <button data-view="cart">Keranjang<span class="cnt" id="cartCount">0</span></button>
     <button data-view="track">Lacak Pesanan</button>
+    <button data-view="orders">Pesanan Saya<span class="cnt" id="myOrdersCount" style="display:none">0</span></button>
     <button data-view="account" id="accountTab">Masuk / Daftar</button>
   </nav>
   <div id="backToStore" style="display:none"><button class="btn ghost small" onclick="showView('store')">← Kembali ke Toko</button></div>
@@ -176,6 +177,9 @@ details.sec summary{font-weight:700;font-size:17px;padding:10px 0;cursor:pointer
       <div id="trackResult"></div>
     </div>
   </section>
+
+  <!-- MY ORDERS -->
+  <section class="view" id="view-orders"><div id="myOrdersBox"></div></section>
 
   <!-- ACCOUNT -->
   <section class="view" id="view-account"><div id="accountBox"></div></section>
@@ -329,18 +333,32 @@ function imgUrl(key){if(!key)return "";if(key.indexOf("data:")===0||key.indexOf(
 function ratingSummary(pid){var rs=ratings.filter(function(r){return r.productId===Number(pid);});if(!rs.length)return {avg:0,count:0,recent:[]};var avg=rs.reduce(function(a,r){return a+r.stars;},0)/rs.length;return {avg:Math.round(avg*10)/10,count:rs.length,recent:rs.slice(-3).reverse()};}
 function starsStr(v){var f=Math.round(v),s="";for(var i=1;i<=5;i++)s+=i<=f?"★":"☆";return s;}
 function currentBuyer(){if(!session)return null;return buyers.find(function(b){return b.id===session.buyerId;})||null;}
+/* Pesanan milik pembeli: yang tertaut buyerId ATAU yang nomor HP checkout-nya sama dengan nomor HP akun
+   (pesanan tamu sebelum daftar/masuk tetap ketemu setelah masuk). */
+function myOrders(b){
+  if(!b)return [];
+  var ph=normPhone(b.phone);
+  return orders.filter(function(o){return o.buyerId===b.id||(ph&&normPhone(o.phone)===ph);});
+}
+/* Tautkan permanen pesanan yang cocok nomor HP-nya ke akun ini, supaya tetap nempel walau nomor akun diganti nanti. */
+function claimOrders(b){
+  if(!b)return; var ph=normPhone(b.phone); if(!ph)return; var changed=false;
+  orders.forEach(function(o){if(o.buyerId!==b.id&&normPhone(o.phone)===ph){o.buyerId=b.id;changed=true;}});
+  if(changed)save(LS.o,orders);
+}
 
 /* ============ NAV ============ */
 var curView="store", curFilter="Semua", detailState=null, checkoutState={courier:null,shipOptions:null}, lastOrderId=null, adminAuthed=false, pendingOtp=null;
 function showView(v){
   curView=v;
-  ["store","detail","cart","checkout","payment","track","account","admin"].forEach(function(x){var el=document.getElementById("view-"+x);if(el)el.classList.toggle("on",x===v);});
+  ["store","detail","cart","checkout","payment","track","orders","account","admin"].forEach(function(x){var el=document.getElementById("view-"+x);if(el)el.classList.toggle("on",x===v);});
   document.querySelectorAll("#mainTabs button").forEach(function(b){b.classList.toggle("active",b.getAttribute("data-view")===v);});
   var inAdmin=(v==="admin");
   document.getElementById("mainTabs").style.display=inAdmin?"none":"flex";
   document.getElementById("backToStore").style.display=inAdmin?"block":"none";
   if(v==="store")renderCatalog();
   if(v==="cart")renderCart();
+  if(v==="orders")renderMyOrders();
   if(v==="account")renderAccount();
   window.scrollTo({top:0});
 }
@@ -348,7 +366,8 @@ document.querySelectorAll("#mainTabs button").forEach(function(b){b.addEventList
 var tapCount=0,tapTimer=null;
 document.getElementById("logoTap").addEventListener("click",function(){tapCount++;clearTimeout(tapTimer);tapTimer=setTimeout(function(){tapCount=0;},2600);if(tapCount>=5){tapCount=0;openAdmin();}});
 function updateCartBadge(){document.getElementById("cartCount").textContent=cart.reduce(function(a,i){return a+i.qty;},0);}
-function updateAccountTab(){var b=currentBuyer();document.getElementById("accountTab").textContent=b?("Halo, "+b.name.split(" ")[0]+" · Akun Saya"):"Masuk / Daftar";}
+function updateAccountTab(){var b=currentBuyer();document.getElementById("accountTab").textContent=b?("Halo, "+b.name.split(" ")[0]+" · Profil"):"Masuk / Daftar";updateOrdersBadge();}
+function updateOrdersBadge(){var el=document.getElementById("myOrdersCount");if(!el)return;var b=currentBuyer();var n=b?myOrders(b).length:0;el.textContent=n;el.style.display=n?"":"none";}
 
 /* ============ CATALOG ============ */
 function renderFilters(){
@@ -599,7 +618,7 @@ function placeOrder(){
   var b=currentBuyer();
   var order={id:id,number:"LARAS-"+id,name:name,phone:phone,email:email,province:addr.province,city:addr.city,district:addr.district,address:addr.detail,postal:addr.postal,items:items,subtotal:q.subtotal,courier:opt.courier,courierLabel:opt.label,shippingCost:opt.cost,freeShipping:q.freeShipping,total:q.subtotal+opt.cost,paymentMethod:method,paymentStatus:method==="cod"?"bayar_di_tempat":"belum_bayar",status:"baru",proof:null,buyerId:b?b.id:null,createdAt:Date.now()};
   orders.unshift(order); save(LS.o,orders);
-  cart=[]; save(LS.cart,cart); updateCartBadge();
+  cart=[]; save(LS.cart,cart); updateCartBadge(); updateOrdersBadge();
   lastOrderId=id; renderPayment(order); showView("payment");
   toast("Pesanan "+order.number+" tersimpan (simulasi di browser ini).");
 }
@@ -643,7 +662,7 @@ function pickProof(prefix,orderId){
     var rd=new FileReader(); rd.onload=function(){
       var o=orderById(orderId); if(!o)return; o.proof=String(rd.result); o.paymentStatus="menunggu_verifikasi"; save(LS.o,orders);
       toast("Bukti bayar ter-upload — status: Menunggu Verifikasi.");
-      if(curView==="payment")renderPayment(o); if(curView==="track")doTrack(true); if(curView==="account")renderAccount();
+      if(curView==="payment")renderPayment(o); if(curView==="track")doTrack(true); if(curView==="orders")renderMyOrders(); if(curView==="account")renderAccount();
     }; rd.readAsDataURL(f);
   };
   inp.click();
@@ -664,11 +683,11 @@ function orderSummaryHTML(o){
 }
 function renderPayment(o){
   document.getElementById("paymentBox").innerHTML='<div class="panel"><h2>✓ Pesanan Terkirim — '+esc(o.number)+'</h2>'
-  +'<p>Pesananmu tersimpan di <strong>browser ini</strong> (versi statis). Di versi database, pesanan yang sama muncul di Panel Admin → Pesanan Masuk. Kamu juga bisa melacaknya kapan pun lewat menu <strong>Lacak Pesanan</strong> pakai nomor pesanan + nomor HP.</p>'
+  +'<p>Pesananmu tersimpan di <strong>browser ini</strong> (versi statis). Di versi database, pesanan yang sama muncul di Panel Admin → Pesanan Masuk. Kamu bisa melihatnya lagi kapan pun di menu <strong>Pesanan Saya</strong> (kalau checkout sambil masuk, atau nomor HP checkout sama dengan nomor HP akunmu) atau melacaknya lewat menu <strong>Lacak Pesanan</strong> pakai nomor pesanan + nomor HP.</p>'
   +orderSummaryHTML(o)+timelineHTML(o)+paymentSectionHTML(o,"pay")
   +'<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:16px"><button class="btn" style="width:auto;flex:1" onclick="sendWa(orderById('+o.id+'))">Kirim Salinan ke WhatsApp Admin</button><button class="btn ghost" style="width:auto;flex:1" onclick="copyOrderText(orderById('+o.id+'))">Salin Pesan Pesanan</button></div>'
   +'<p class="hint">WhatsApp Admin: '+ADMIN_WA_DISPLAY+' — kalau tombol WA nggak kebuka, pakai tombol Salin lalu tempel manual.</p>'
-  +'<button class="btn ghost" style="width:auto;margin-top:8px" onclick="showView(\'store\')">Belanja Lagi</button></div>';
+  +'<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:8px"><button class="btn ghost" style="width:auto" onclick="showView(\'orders\')">Lihat Pesanan Saya</button><button class="btn ghost" style="width:auto" onclick="showView(\'store\')">Belanja Lagi</button></div></div>';
 }
 
 /* ============ TRACK + RATING ============ */
@@ -695,7 +714,25 @@ function submitRating(oid,pid){
   var o=orderById(oid); var b=currentBuyer();
   ratings.push({id:Date.now(),orderId:oid,productId:pid,stars:n,comment:document.getElementById("rc-"+oid+"-"+pid).value.trim(),buyerName:o?o.name:(b?b.name:"Pembeli"),createdAt:Date.now()});
   save(LS.r,ratings); toast("Rating terkirim. Makasih!");
-  if(curView==="track")doTrack(true); if(curView==="account")renderAccount();
+  if(curView==="track")doTrack(true); if(curView==="orders")renderMyOrders(); if(curView==="account")renderAccount();
+}
+
+/* ============ PESANAN SAYA (halaman khusus, menu sendiri di nav) ============ */
+function renderMyOrders(){
+  var box=document.getElementById("myOrdersBox"); var b=currentBuyer();
+  if(!b){
+    box.innerHTML='<div class="panel"><h2>Pesanan Saya</h2>'
+    +'<p>Kamu belum masuk. Masuk atau daftar dulu — setelah itu semua pesananmu tampil di sini: yang kamu buat sambil masuk, plus pesanan lama yang nomor HP checkout-nya sama dengan nomor HP akunmu.</p>'
+    +'<button class="btn primary" style="width:auto" onclick="showView(\'account\')">Masuk / Daftar</button>'
+    +'<p class="hint" style="margin-top:14px">Cuma mau cek satu pesanan tanpa akun? Pakai menu <strong>Lacak Pesanan</strong> — cukup nomor pesanan + nomor HP.</p></div>';
+    return;
+  }
+  claimOrders(b);
+  var my=myOrders(b);
+  var list=my.length?my.map(function(o){return '<details class="sec"><summary>'+esc(o.number)+' — '+rp(o.total)+' · '+esc(STATUS_LABELS[o.status]||o.status)+' · '+esc(PAY_STATUS[o.paymentStatus]||"")+'</summary>'+orderSummaryHTML(o)+timelineHTML(o)+paymentSectionHTML(o,"mo"+o.id)+ratingFormHTML(o)+"</details>";}).join("")
+  :'<p class="hint">Belum ada pesanan atas akun ini di browser ini. Pesanan yang kamu buat sambil masuk — atau dengan nomor HP yang sama dengan akunmu ('+esc(b.phone)+') — bakal muncul otomatis di sini.</p><button class="btn primary" style="width:auto" onclick="showView(\'store\')">Mulai Belanja</button>';
+  box.innerHTML='<div class="panel"><h2>Pesanan Saya</h2><p class="hint">Halo, '+esc(b.name)+' — '+my.length+' pesanan tercatat atas akunmu di browser ini. Klik nomor pesanannya buat lihat detail, status pengiriman, upload bukti bayar, dan kasih rating.</p>'+list+"</div>";
+  updateOrdersBadge();
 }
 
 /* ============ AKUN PEMBELI + OTP DEMO ============ */
@@ -751,6 +788,7 @@ function verifyRegister(){
   var pl=pendingOtp.payload; pendingOtp=null;
   var buyer={id:Date.now(),name:pl.name,phone:pl.phone,email:pl.email,passHash:pl.passHash,address:"",city:"",province:"",district:"",postal:"",createdAt:Date.now()};
   buyers.push(buyer); save(LS.b,buyers);
+  claimOrders(buyer);
   session={buyerId:buyer.id,at:Date.now()}; save(LS.sess,session); updateAccountTab(); renderAccount();
   toast("Akun berhasil dibuat. Selamat datang, "+buyer.name.split(" ")[0]+"!");
 }
@@ -758,6 +796,7 @@ function doLogin(){
   var email=document.getElementById("liEmail").value.trim().toLowerCase(),pass=document.getElementById("liPass").value;
   var b=buyers.find(function(x){return x.email===email;});
   if(!b||b.passHash!==simpleHash(pass)){accErr("Email atau password salah.");return;}
+  claimOrders(b);
   session={buyerId:b.id,at:Date.now()}; save(LS.sess,session); updateAccountTab(); renderAccount(); toast("Berhasil masuk. Halo, "+b.name.split(" ")[0]+"!");
 }
 function doLogout(){session=null;save(LS.sess,null);updateAccountTab();renderAccount();toast("Sampai jumpa!");}
@@ -788,10 +827,11 @@ function verifyForgot(){
   toast("Password berhasil diganti — silakan masuk."); renderAccount();
 }
 function renderProfile(box,b){
-  var my=orders.filter(function(o){return o.buyerId===b.id;});
-  var myHTML=my.length?my.map(function(o){return '<details class="sec"><summary>'+esc(o.number)+' — '+rp(o.total)+' · '+esc(STATUS_LABELS[o.status])+'</summary>'+orderSummaryHTML(o)+timelineHTML(o)+paymentSectionHTML(o,"my"+o.id)+ratingFormHTML(o)+"</details>";}).join(""):'<p class="hint">Belum ada pesanan atas akun ini. Checkout sambil masuk supaya pesanan tercatat di sini.</p>';
+  claimOrders(b);
+  var my=myOrders(b);
+  var myHTML=my.length?my.map(function(o){return '<details class="sec"><summary>'+esc(o.number)+' — '+rp(o.total)+' · '+esc(STATUS_LABELS[o.status])+'</summary>'+orderSummaryHTML(o)+timelineHTML(o)+paymentSectionHTML(o,"my"+o.id)+ratingFormHTML(o)+"</details>";}).join(""):'<p class="hint">Belum ada pesanan atas akun ini. Checkout sambil masuk — atau pakai nomor HP yang sama dengan akunmu — supaya pesanan tercatat di sini.</p>';
   box.innerHTML='<div class="panel"><h2>Halo, '+esc(b.name)+'</h2><p class="hint">'+esc(b.email)+' · '+esc(b.phone)+'</p>'
-  +'<div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn ghost small" onclick="showView(\'store\')">Belanja</button><button class="btn ghost small" onclick="doLogout()">Keluar</button></div>'
+  +'<div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn primary small" onclick="showView(\'orders\')">Pesanan Saya'+(my.length?" ("+my.length+")":"")+'</button><button class="btn ghost small" onclick="showView(\'store\')">Belanja</button><button class="btn ghost small" onclick="doLogout()">Keluar</button></div>'
   +'<h3>Profil & Alamat Default</h3><div id="pfMsg"></div>'
   +'<div class="grid2"><div class="field"><label>Nama</label><input id="pfName" value="'+esc(b.name)+'"></div><div class="field"><label>Nomor HP</label><input id="pfPhone" value="'+esc(b.phone)+'"></div></div>'
   +addressFieldsHTML("pf",{province:b.province,city:b.city,district:b.district,detail:b.address,postal:b.postal})
