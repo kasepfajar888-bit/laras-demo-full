@@ -29,7 +29,12 @@ label{font-size:14px;font-weight:600;display:block;margin:0 0 6px}
 .field{margin-bottom:14px}
 .hint{font-size:13px;color:var(--dim)}
 .wrap{max-width:1080px;margin:0 auto;padding:0 16px 64px}
-header.top{padding:28px 16px 8px;text-align:center}
+header.top{padding:28px 16px 8px;text-align:center;position:relative}
+.profile-corner{position:absolute;top:22px;right:16px;display:flex;flex-direction:column;align-items:center;gap:3px;z-index:5}
+.profile-btn{width:48px;height:48px;min-height:48px;border-radius:50%;border:1.5px solid var(--border);background:var(--surface);color:var(--accent);display:flex;align-items:center;justify-content:center;padding:0;font-weight:700;font-size:17px;letter-spacing:.02em;box-shadow:0 2px 8px rgba(0,0,0,.08)}
+.profile-btn svg{width:26px;height:26px;display:block}
+.profile-btn.active{background:var(--peach);color:var(--peach-ink);border-color:transparent}
+.profile-cap{font-size:11px;font-weight:600;color:var(--dim);line-height:1}
 .logo{font-family:"Playfair Display",Georgia,serif;font-size:clamp(38px,8vw,56px);letter-spacing:.35em;font-weight:600;margin:0;cursor:pointer;user-select:none;padding-left:.35em}
 .tagline{color:var(--dim);margin:6px auto 0;max-width:520px;font-size:15px}
 .static-note{max-width:640px;margin:14px auto 0;background:var(--surface-alt);border:1px solid var(--border);border-radius:12px;padding:10px 14px;font-size:13px;color:var(--text);text-align:left}
@@ -131,6 +136,10 @@ details.sec summary{font-weight:700;font-size:17px;padding:10px 0;cursor:pointer
 </head>
 <body>
 <header class="top">
+  <div class="profile-corner" id="profileCorner">
+    <button class="profile-btn" id="accountTab" type="button" aria-label="Profil saya" title="Profil saya" onclick="showView('account')"></button>
+    <span class="profile-cap" id="profileCap">Masuk</span>
+  </div>
   <h1 class="logo" id="logoTap" title="LARAS">LARAS</h1>
   <p class="tagline">Fashion wanita — versi hosting statis buat tes di Chrome. Semua tombol yang di aplikasi ke-block (upload bukti, WhatsApp, GPS) jalan normal di sini.</p>
   <div class="static-note"><strong>Mode statis:</strong> ini kembaran tampilan LARAS tanpa database server. Pesanan, akun, rating &amp; perubahan admin tersimpan <strong>di browser ini saja</strong> (localStorage) — cocok buat nunjukin &amp; ngetes rasa toko ke temen/klien. Reset semua data demo: Panel Admin → Zona Reset.</div>
@@ -139,7 +148,6 @@ details.sec summary{font-weight:700;font-size:17px;padding:10px 0;cursor:pointer
     <button data-view="cart">Keranjang<span class="cnt" id="cartCount">0</span></button>
     <button data-view="track">Lacak Pesanan</button>
     <button data-view="orders">Pesanan Saya<span class="cnt" id="myOrdersCount" style="display:none">0</span></button>
-    <button data-view="account" id="accountTab">Masuk / Daftar</button>
   </nav>
   <div id="backToStore" style="display:none"><button class="btn ghost small" onclick="showView('store')">← Kembali ke Toko</button></div>
 </header>
@@ -354,6 +362,8 @@ function showView(v){
   ["store","detail","cart","checkout","payment","track","orders","account","admin"].forEach(function(x){var el=document.getElementById("view-"+x);if(el)el.classList.toggle("on",x===v);});
   document.querySelectorAll("#mainTabs button").forEach(function(b){b.classList.toggle("active",b.getAttribute("data-view")===v);});
   var inAdmin=(v==="admin");
+  document.getElementById("accountTab").classList.toggle("active",v==="account");
+  document.getElementById("profileCorner").style.display=inAdmin?"none":"flex";
   document.getElementById("mainTabs").style.display=inAdmin?"none":"flex";
   document.getElementById("backToStore").style.display=inAdmin?"block":"none";
   if(v==="store")renderCatalog();
@@ -366,7 +376,15 @@ document.querySelectorAll("#mainTabs button").forEach(function(b){b.addEventList
 var tapCount=0,tapTimer=null;
 document.getElementById("logoTap").addEventListener("click",function(){tapCount++;clearTimeout(tapTimer);tapTimer=setTimeout(function(){tapCount=0;},2600);if(tapCount>=5){tapCount=0;openAdmin();}});
 function updateCartBadge(){document.getElementById("cartCount").textContent=cart.reduce(function(a,i){return a+i.qty;},0);}
-function updateAccountTab(){var b=currentBuyer();document.getElementById("accountTab").textContent=b?("Halo, "+b.name.split(" ")[0]+" · Profil"):"Masuk / Daftar";updateOrdersBadge();}
+var PERSON_SVG='<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 11.6a4.6 4.6 0 1 0-4.6-4.6A4.6 4.6 0 0 0 12 11.6zm0 2.15c-3.5 0-7.9 1.78-7.9 4.45V20h15.8v-1.8c0-2.67-4.4-4.45-7.9-4.45z"/></svg>';
+function buyerInitials(name){var parts=String(name||"").trim().split(/\s+/).filter(Boolean);if(!parts.length)return "?";if(parts.length===1)return parts[0].slice(0,2).toUpperCase();return (parts[0].charAt(0)+parts[parts.length-1].charAt(0)).toUpperCase();}
+function updateAccountTab(){
+  var b=currentBuyer();var btn=document.getElementById("accountTab");var cap=document.getElementById("profileCap");
+  if(b){btn.innerHTML=esc(buyerInitials(b.name));btn.setAttribute("aria-label","Profil saya — "+b.name);btn.title="Profil saya — "+b.name;if(cap)cap.textContent="Profil";}
+  else{btn.innerHTML=PERSON_SVG;btn.setAttribute("aria-label","Masuk / Daftar — Profil saya");btn.title="Masuk / Daftar";if(cap)cap.textContent="Masuk";}
+  btn.classList.toggle("active",curView==="account");
+  updateOrdersBadge();
+}
 function updateOrdersBadge(){var el=document.getElementById("myOrdersCount");if(!el)return;var b=currentBuyer();var n=b?myOrders(b).length:0;el.textContent=n;el.style.display=n?"":"none";}
 
 /* ============ CATALOG ============ */
